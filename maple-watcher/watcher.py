@@ -281,6 +281,8 @@ def same_sender(a: str, b: str) -> bool:
 class HornTracker:
     """Decide which fundraising megaphones to announce.
 
+    - The same message (same [HH:MM] stamp from the same sender) is announced
+      only once, even if it is still on screen after the cooldown.
     - A sender is announced at most once per `cooldown` seconds...
     - ...unless their amount changes (e.g. -200E -> -170E). A new amount must be
       read the same in 2 scans before it counts, to absorb OCR misreads.
@@ -292,7 +294,8 @@ class HornTracker:
     def __init__(self, cooldown: float, path: Path | None = None):
         self.cooldown = cooldown
         self.path = path
-        # each: {"sender", "snippet", "alert": epoch, "seen": epoch, "amount", "pending": [amt, n]}
+        # each: {"sender", "snippet", "alert": epoch, "seen": epoch, "amount",
+        #        "pending": [amt, n], "times": [announced "HH:MM" stamps]}
         self.items: list[dict] = []
         if path and path.exists():
             try:
@@ -315,16 +318,21 @@ class HornTracker:
                 return it
         return None
 
-    def check(self, sender: str, snippet: str, amount: int | None) -> str | None:
+    def check(self, sender: str, snippet: str, amount: int | None,
+              msg_time: str = "") -> str | None:
         """Return 'new', 'change:<old>' or None (don't announce)."""
         now = time.time()
         self.items = [i for i in self.items if now - i["seen"] < self.KEEP]
         it = self._find(sender, snippet)
+        if it is not None and msg_time and msg_time in it.get("times", []):
+            it["seen"] = now  # same message still on screen: already announced
+            return None
         if it is None or now - it["alert"] >= self.cooldown:
             if it is None:
                 it = {"sender": sender, "snippet": snippet, "amount": None, "pending": None}
                 self.items.append(it)
             it.update(alert=now, seen=now, amount=amount, pending=None, snippet=snippet)
+            self._remember_time(it, msg_time)
             self._save()
             return "new"
         it["seen"] = now
@@ -338,11 +346,17 @@ class HornTracker:
             if it["pending"][1] >= 2:
                 old = it["amount"]
                 it.update(alert=now, amount=amount, pending=None, snippet=snippet)
+                self._remember_time(it, msg_time)
                 self._save()
                 return f"change:{old}"
         else:
             it["pending"] = None
         return None
+
+    @staticmethod
+    def _remember_time(it: dict, msg_time: str) -> None:
+        if msg_time:
+            it["times"] = (it.get("times", []) + [msg_time])[-20:]
 
 
 def find_horn_keywords(msgs: list[dict], keywords: list[str],
@@ -608,7 +622,8 @@ def main() -> None:
 
             for ev in find_horn_keywords(horn_messages(img, lines), horn_keywords, img):
                 # once per sender per 5 min, plus whenever their amount changes
-                result = horn_tracker.check(ev["sender"], ev["snippet"], ev["amount"])
+                result = horn_tracker.check(ev["sender"], ev["snippet"], ev["amount"],
+                                          ev["time"])
                 if result is None:
                     continue
                 if first_scan:
