@@ -1,0 +1,7 @@
+config.json
+chat.log
+cooldown.json
+__pycache__/
+*.pyc
+.venv/
+.vscode/

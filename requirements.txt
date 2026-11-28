@@ -1,0 +1,4 @@
+pillow
+numpy
+winocr
+windows-capture

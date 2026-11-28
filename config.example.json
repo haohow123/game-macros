@@ -1,0 +1,7 @@
+{
+  "discord_webhook_url": "https://discord.com/api/webhooks/XXXXXXXX/YYYYYYYY",
+  "mention_role_id": "123456789012345678",
+  "attach_screenshot": true,
+  "until": "2026-12-02",
+  "horn_keywords": ["集資"]
+}
