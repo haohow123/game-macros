@@ -20,17 +20,24 @@
 pip install -r requirements.txt
 ```
 
-複製 `config.example.json` 成 `config.json`，填入：
+### 私人資訊：`.env`
+
+複製 `.env.example` 成 `.env`，填入：
+
+| 變數 | 說明 |
+|---|---|
+| `DISCORD_WEBHOOK_URL` | 頻道設定 → 整合 → Webhook → 複製網址 |
+| `DISCORD_MENTION_ROLE_ID` | 馬天通知要 tag 的身分組 ID（開發者模式下右鍵身分組 → 複製 ID），留空則不 tag |
+
+`.env` 已被 `.gitignore` 排除，不要公開。
+
+### 一般設定：`config.json`
 
 | 欄位 | 說明 |
 |---|---|
-| `discord_webhook_url` | 頻道設定 → 整合 → Webhook → 複製網址 |
-| `mention_role_id` | 要 tag 的身分組 ID（開發者模式下右鍵身分組 → 複製 ID），留空則不 tag |
 | `attach_screenshot` | 是否附上聊天室截圖 |
 | `until` | 監控到哪一天為止（含當天，`YYYY-MM-DD`），過了會自動停止並移除開機自動啟動 |
 | `horn_keywords` | 喇叭區要偵測的關鍵字清單 |
-
-`config.json` 含有 Webhook 網址，已被 `.gitignore` 排除，不要公開。
 
 ## 使用
 

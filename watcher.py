@@ -468,9 +468,24 @@ def finish(until: str) -> None:
     STARTUP_LNK.unlink(missing_ok=True)
 
 
+ENV_PATH = HERE / ".env"
+
+
+def load_env() -> None:
+    """Load KEY=VALUE lines from .env into os.environ (real env vars take precedence)."""
+    if not ENV_PATH.exists():
+        return
+    for line in ENV_PATH.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
 def load_config() -> dict:
     if not CONFIG_PATH.exists():
-        sys.exit(f"找不到設定檔 {CONFIG_PATH}，請參考 config.example.json 建立。")
+        sys.exit(f"找不到設定檔 {CONFIG_PATH}。")
     return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
 
 
@@ -484,12 +499,13 @@ def main() -> None:
     args = p.parse_args()
 
     cfg = load_config()
-    webhook = cfg.get("discord_webhook_url", "")
+    load_env()
+    webhook = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
     if not args.dry_run and not webhook.startswith("https://discord.com/api/webhooks/"):
-        sys.exit("config.json 的 discord_webhook_url 看起來不對。")
+        sys.exit(".env 的 DISCORD_WEBHOOK_URL 沒設定或格式不對，請參考 .env.example。")
 
     until = str(cfg.get("until", "")).strip()
-    role_id = str(cfg.get("mention_role_id", "")).strip()
+    role_id = os.environ.get("DISCORD_MENTION_ROLE_ID", "").strip()
     attach = bool(cfg.get("attach_screenshot", True))
     horn_keywords = [k for k in cfg.get("horn_keywords", ["集資"]) if k]
 

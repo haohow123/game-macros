@@ -1,4 +1,4 @@
-config.json
+.env
 chat.log
 cooldown.json
 __pycache__/
