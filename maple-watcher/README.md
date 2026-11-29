@@ -62,7 +62,7 @@ powershell -ExecutionPolicy Bypass -File uninstall-autostart.ps1  # 移除並停
 ```
 
 背景模式會等待楓之谷開啟才開始監控，遊戲關閉後回到等待狀態。
-- 所有偵測紀錄寫在 `chat.log`。
+- 所有偵測紀錄寫在 `chat.log`。程式遇到錯誤（例如切角色時聊天室視窗剛好消失）不會停掉，會把錯誤內容記在 `chat.log` 後自動重新連接；同樣的錯誤 10 分鐘內只記一次。
 - 按 Ctrl+C 或關掉視窗結束。
 
 ## 已知限制

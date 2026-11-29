@@ -18,6 +18,7 @@ import re
 import sys
 import threading
 import time
+import traceback
 import urllib.request
 import uuid
 from ctypes import wintypes
@@ -50,8 +51,30 @@ user32.SetProcessDPIAware()
 def log(msg: str) -> None:
     line = f"{datetime.now():%Y-%m-%d %H:%M:%S} {msg}"
     print(line, flush=True)
-    with LOG_PATH.open("a", encoding="utf-8") as f:
-        f.write(line + "\n")
+    try:
+        with LOG_PATH.open("a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass  # e.g. chat.log locked by another program: never let logging kill the watcher
+
+
+ERROR_LOG_EVERY = 10 * 60  # log a repeating error at most this often (seconds)
+_error_logged_at: dict[str, float] = {}
+
+
+def log_error(where: str, exc: BaseException) -> None:
+    """Log an exception with its traceback; the same error at most once per 10 min.
+
+    Runs under pythonw, which has no console: without this, any error the
+    main loop doesn't handle kills the watcher with no trace at all.
+    """
+    key = f"{where}|{type(exc).__name__}|{exc}"
+    now = time.monotonic()
+    if now - _error_logged_at.get(key, -ERROR_LOG_EVERY) < ERROR_LOG_EVERY:
+        return
+    _error_logged_at[key] = now
+    tb = "".join(traceback.format_exception(exc)).rstrip()
+    log(f"{where}時發生錯誤（同樣的錯誤 10 分鐘內只記一次）：\n{tb}")
 
 
 def find_window(which: str) -> int | None:
@@ -579,64 +602,80 @@ def main() -> None:
     log("監控開始，等待楓之谷視窗…")
     try:
         while True:
-            if expired(until):
-                finish(until)
-                break
-            if grabber is not None and not user32.IsWindow(grabber.hwnd):
-                grabber.closed.set()  # on_closed doesn't always fire; check directly
-            # The game sometimes recreates the chat window (new hwnd). Re-check
-            # every 10s and switch if a better match (the chat window) appears.
-            if grabber is not None and time.monotonic() - last_window_check > 10:
-                last_window_check = time.monotonic()
-                best = find_window(args.window)
-                if best and best != grabber.hwnd:
-                    log(f"偵測到新的聊天室視窗 {hex(best)}，切換過去")
-                    grabber.closed.set()
-            if grabber is None or grabber.closed.is_set():
+            try:
+                if expired(until):
+                    finish(until)
+                    break
+                if grabber is not None and not user32.IsWindow(grabber.hwnd):
+                    grabber.closed.set()  # on_closed doesn't always fire; check directly
+                # The game sometimes recreates the chat window (new hwnd). Re-check
+                # every 10s and switch if a better match (the chat window) appears.
+                if grabber is not None and time.monotonic() - last_window_check > 10:
+                    last_window_check = time.monotonic()
+                    best = find_window(args.window)
+                    if best and best != grabber.hwnd:
+                        log(f"偵測到新的聊天室視窗 {hex(best)}，切換過去")
+                        grabber.closed.set()
+                if grabber is None or grabber.closed.is_set():
+                    if grabber is not None:
+                        grabber.stop()
+                        grabber = None
+                        log("已中斷目前的視窗，重新尋找…")
+                    hwnd = find_window(args.window)
+                    if not hwnd:
+                        if not waiting_logged:
+                            print("找不到楓之谷視窗，每 10 秒重試…", flush=True)
+                            waiting_logged = True
+                        time.sleep(10)
+                        continue
+                    waiting_logged = False
+                    try:
+                        grabber = WindowGrabber(hwnd)
+                    except Exception as e:
+                        # The window can be hidden or destroyed between find_window()
+                        # and here, e.g. while switching characters: capture then
+                        # fails with "Failed to convert item to GraphicsCaptureItem".
+                        log_error(f"連接視窗 {hex(hwnd)} ", e)
+                        time.sleep(2)
+                        continue
+                    first_scan = True  # don't re-post messages already in the chat
+                    log(f"已連接楓之谷視窗 {hex(hwnd)}")
+                    time.sleep(1)
+
+                img, stamp = grabber.latest()
+                if img is None or time.monotonic() - stamp > 30:
+                    print("收不到畫面（視窗是否最小化？）", flush=True)
+                    time.sleep(args.interval)
+                    continue
+
+                lines = ocr_lines(img)
+                for ev in find_sponsors(lines, img):
+                    if not seen.check_and_add(ev["time"], ev["name"]):
+                        continue
+                    if first_scan:
+                        log(f"[啟動前已存在，略過] {ev}")
+                        continue
+                    notify("馬天", ev, format_message(ev),
+                           lambda: crop_system_area(img, lines))
+
+                for ev in find_horn_keywords(horn_messages(img, lines), horn_keywords, img):
+                    # each message once, identified by its stamp + text (not the sender)
+                    if not horn_dedup.is_new(ev["time"], ev["text"]):
+                        continue
+                    if first_scan:
+                        log(f"[啟動前已存在，略過] {ev}")
+                        continue
+                    notify("喇叭關鍵字", ev, format_horn_message(ev),
+                           lambda: crop_horn_area(img, lines), mention=False)
+                first_scan = False
+                time.sleep(args.interval)
+            except Exception as e:
+                # Anything unexpected: record it, reconnect, keep watching.
+                log_error("監控", e)
                 if grabber is not None:
                     grabber.stop()
                     grabber = None
-                    log("已中斷目前的視窗，重新尋找…")
-                hwnd = find_window(args.window)
-                if not hwnd:
-                    if not waiting_logged:
-                        print("找不到楓之谷視窗，每 10 秒重試…", flush=True)
-                        waiting_logged = True
-                    time.sleep(10)
-                    continue
-                waiting_logged = False
-                grabber = WindowGrabber(hwnd)
-                first_scan = True  # don't re-post messages already in the chat
-                log(f"已連接楓之谷視窗 {hex(hwnd)}")
-                time.sleep(1)
-
-            img, stamp = grabber.latest()
-            if img is None or time.monotonic() - stamp > 30:
-                print("收不到畫面（視窗是否最小化？）", flush=True)
-                time.sleep(args.interval)
-                continue
-
-            lines = ocr_lines(img)
-            for ev in find_sponsors(lines, img):
-                if not seen.check_and_add(ev["time"], ev["name"]):
-                    continue
-                if first_scan:
-                    log(f"[啟動前已存在，略過] {ev}")
-                    continue
-                notify("馬天", ev, format_message(ev),
-                       lambda: crop_system_area(img, lines))
-
-            for ev in find_horn_keywords(horn_messages(img, lines), horn_keywords, img):
-                # each message once, identified by its stamp + text (not the sender)
-                if not horn_dedup.is_new(ev["time"], ev["text"]):
-                    continue
-                if first_scan:
-                    log(f"[啟動前已存在，略過] {ev}")
-                    continue
-                notify("喇叭關鍵字", ev, format_horn_message(ev),
-                       lambda: crop_horn_area(img, lines), mention=False)
-            first_scan = False
-            time.sleep(args.interval)
+                time.sleep(5)
     except KeyboardInterrupt:
         log("已停止。")
     finally:
@@ -645,4 +684,12 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit as e:
+        if isinstance(e.code, str):  # sys.exit("message"): pythonw would drop it
+            log(e.code)
+        raise
+    except Exception as e:
+        log_error("啟動", e)
+        raise
