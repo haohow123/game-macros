@@ -111,36 +111,64 @@ def sponsor_row(stamp, name):
     return (f"〔{stamp}〕{name}贊助了特別演出！將在3分鐘後，於ㄑ星夜馬戲團", 100)
 
 
+def horn_scan(stamp, text="<v皇家>排位:馬天集資一70E"):
+    """OCR rows of a chat with one megaphone (header, message, tab bar)."""
+    return [(watcher.HORN_HEADER, 50), (f"〔{stamp}〕{text}", 70), ("全體 隊伍 聯盟", 380)]
+
+
+class Window:
+    """A chat window the fake capture shows: one OCR result per scan, then it
+    closes. `gap` seconds pass before it appears; `clock_back` moves the PC
+    clock back by that many seconds at that moment."""
+
+    def __init__(self, *scans, gap=0, clock_back=0):
+        self.scans, self.gap, self.clock_back = list(scans), gap, clock_back
+
+
 class ReconnectKeepsNewMessagesTest(unittest.TestCase):
     """2026-11-30 00:06: the game recreated the chat window during a character
     switch; the watcher reconnected and skipped the 馬天 that came in meanwhile
-    as '[啟動前已存在，略過] {'time': '00:06', 'name': '柒栗'}'."""
+    as '[啟動前已存在，略過] {'time': '00:06', 'name': '柒栗'}'.
 
-    def run_main(self, scans_per_window):
-        """Each window shows the given OCR results, one per scan, then closes."""
-        windows = iter(scans_per_window)
+    The clock is fake and starts at 00:05:00. With the default timings the
+    first window is scanned at 00:05:01 and 00:05:03, and the next window
+    at 00:05:06 (plus any gap)."""
+
+    def run_main(self, *windows):
+        windows = iter(windows)
         posted, sleeps = [], []
+        mono = [1000.0]
+        wall_shift = [0.0]
+        start = datetime(2026, 11, 30, 0, 5, 0)
+
+        class FakeDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return start + timedelta(seconds=mono[0] - 1000 + wall_shift[0])
 
         class Grabber(FakeGrabber):
             def __init__(self, hwnd, scans):
                 super().__init__(hwnd)
-                self.scans = list(scans)
+                self.scans = scans
                 self.closed = mock.Mock(is_set=lambda: not self.scans)
+
+            def latest(self):
+                return Image.new("RGB", (300, 400)), mono[0]
 
         current = []
 
         def fake_grabber(hwnd):
-            scans = next(windows, None)
-            if scans is None:
+            w = next(windows, None)
+            if w is None:
                 raise KeyboardInterrupt  # all windows shown: stop main()
-            current[:] = [Grabber(hwnd, scans)]
+            mono[0] += w.gap
+            wall_shift[0] -= w.clock_back
+            current[:] = [Grabber(hwnd, list(w.scans))]
             return current[0]
-
-        def fake_ocr(img):
-            return current[0].scans.pop(0)
 
         def fake_sleep(sec):
             sleeps.append(sec)
+            mono[0] += sec
             if len(sleeps) > 50:
                 raise KeyboardInterrupt
 
@@ -161,10 +189,14 @@ class ReconnectKeepsNewMessagesTest(unittest.TestCase):
                  mock.patch.object(watcher, "user32", mock.Mock(IsWindow=lambda h: True)), \
                  mock.patch.object(watcher, "find_window", return_value=0x123), \
                  mock.patch.object(watcher, "WindowGrabber", side_effect=fake_grabber), \
-                 mock.patch.object(watcher, "ocr_lines", side_effect=fake_ocr), \
+                 mock.patch.object(watcher, "ocr_lines", side_effect=lambda img: current[0].scans.pop(0)), \
                  mock.patch.object(watcher, "reocr_row_variants", return_value=[]), \
                  mock.patch.object(watcher, "post_discord", side_effect=fake_post), \
+                 mock.patch.object(watcher, "datetime", FakeDatetime), \
                  mock.patch.object(watcher.time, "sleep", side_effect=fake_sleep), \
+                 mock.patch.object(watcher.time, "monotonic", lambda: mono[0]), \
+                 mock.patch.object(watcher.time, "time", lambda: 1_800_000_000 + mono[0]), \
+                 mock.patch.object(watcher, "_name_cache", {}), \
                  mock.patch.object(watcher, "_error_logged_at", {}), \
                  mock.patch.object(sys, "argv", ["watcher.py"]):
                 watcher.main()
@@ -173,36 +205,57 @@ class ReconnectKeepsNewMessagesTest(unittest.TestCase):
             return posted, log
 
     def test_sponsor_arriving_while_switching_windows_is_sent(self):
-        now = datetime.now().strftime("%H:%M")
-        posted, log = self.run_main([
-            [[], []],                          # first window: nothing new
-            [[sponsor_row(now, "柒栗")]],      # recreated window: new 馬天
-        ])
+        posted, log = self.run_main(
+            Window([], []),                            # nothing new
+            Window([sponsor_row("00:05", "柒栗")]),    # recreated window: new 馬天
+        )
         self.assertEqual(len(posted), 1, log)
         self.assertIn("柒栗", posted[0])
 
+    def test_megaphone_arriving_while_switching_windows_is_sent(self):
+        posted, log = self.run_main(
+            Window([], []),
+            Window(horn_scan("00:05")),
+        )
+        self.assertEqual(len(posted), 1, log)
+        self.assertIn("集資", posted[0])
+
     def test_old_messages_are_still_skipped_after_reconnecting(self):
-        old = (datetime.now() - timedelta(minutes=10)).strftime("%H:%M")
-        posted, log = self.run_main([
-            [[], []],
-            [[sponsor_row(old, "舊的")]],      # was in the chat before we last looked
-        ])
+        posted, log = self.run_main(
+            Window([], []),
+            Window([sponsor_row("23:55", "舊的")] + horn_scan("23:55")),
+        )
         self.assertEqual(posted, [], log)
-        self.assertIn("略過", log)
+        self.assertEqual(log.count("[連接前已存在，略過]"), 2)
 
     def test_messages_on_screen_at_startup_are_skipped(self):
-        now = datetime.now().strftime("%H:%M")
-        posted, log = self.run_main([[[sponsor_row(now, "柒栗")]]])
+        posted, log = self.run_main(Window([sponsor_row("00:05", "柒栗")] + horn_scan("00:05")))
         self.assertEqual(posted, [], log)
-        self.assertIn("[連接前已存在，略過]", log)
+        self.assertEqual(log.count("[連接前已存在，略過]"), 2)
 
     def test_sponsor_already_sent_is_not_resent_after_reconnecting(self):
-        now = datetime.now().strftime("%H:%M")
-        posted, log = self.run_main([
-            [[], [sponsor_row(now, "柒栗")]],  # sent from the first window
-            [[sponsor_row(now, "柒栗")]],      # still on screen after the switch
-        ])
+        posted, log = self.run_main(
+            Window([], [sponsor_row("00:05", "柒栗")]),  # sent from the first window
+            Window([sponsor_row("00:05", "柒栗")]),      # still on screen after the switch
+        )
         self.assertEqual(len(posted), 1, log)
+
+    def test_after_a_gap_longer_than_the_dedup_memory_everything_counts_as_old(self):
+        # The 馬天 dedup forgets after 15 min, so after a 20 min gap it can no
+        # longer tell what was sent: skip what is on screen, as at startup.
+        posted, log = self.run_main(
+            Window([], [sponsor_row("00:05", "柒栗")]),
+            Window([sponsor_row("00:05", "柒栗")], gap=20 * 60),
+        )
+        self.assertEqual(len(posted), 1, log)
+        self.assertIn("[連接前已存在，略過]", log)
+
+    def test_pc_clock_going_back_does_not_post_old_messages(self):
+        posted, log = self.run_main(
+            Window([], []),
+            Window([sponsor_row("21:15", "舊的")], clock_back=5 * 60),
+        )
+        self.assertEqual(posted, [], log)
 
 
 class StampInRangeTest(unittest.TestCase):

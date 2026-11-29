@@ -607,11 +607,14 @@ def main() -> None:
         recreates the chat window, e.g. when switching characters) only what is
         older than our last scan is: a message stamped since then may have come
         in during the switch (2026-11-30 00:06: such a 馬天 was never sent).
-        Messages already sent are filtered out by the dedup before this.
+        Messages already sent are filtered out by the dedup before this, but
+        only while it still remembers them, so after a longer gap (or if the PC
+        clock went back) everything on screen counts as old, as at startup.
         """
         now = datetime.now()
-        if last_scan_at is None or now - last_scan_at > timedelta(hours=12):
-            return True  # startup, or so long ago that stamps can't be compared
+        if last_scan_at is None or not (
+                timedelta(0) <= now - last_scan_at <= timedelta(seconds=seen.ttl)):
+            return True
         # 1 minute of slack each side for the PC clock vs the game's stamps
         return not stamp_in_range(ev_time, last_scan_at - timedelta(minutes=1),
                                   now + timedelta(minutes=1))
