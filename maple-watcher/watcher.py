@@ -22,7 +22,7 @@ import traceback
 import urllib.request
 import uuid
 from ctypes import wintypes
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import winocr
@@ -241,6 +241,21 @@ def parse_stamp(text: str, prev_time: str | None = None) -> str | None:
         hour = ph if int(m[1]) >= pm else (ph + 1) % 24
         return f"{hour:02d}:{m[1]}"
     return None
+
+
+def stamp_in_range(stamp: str, start: datetime, end: datetime) -> bool:
+    """True if a chat stamp 'HH:MM' falls within [start, end], to the minute.
+
+    Stamps carry no date, so the range wraps at midnight (00:01 is after
+    23:58). Only meaningful for ranges shorter than a day.
+    """
+    h, m = (int(x) for x in stamp.split(":"))
+    s = h * 60 + m
+    a = start.hour * 60 + start.minute
+    b = end.hour * 60 + end.minute
+    return (s - a) % 1440 <= (b - a) % 1440
+
+
 # Keyword -> regex tolerant of OCR misreads. On the purple megaphone background
 # 資 is read as 窅 or dropped entirely ("馬天集一70E").
 KEYWORD_PATTERNS = {
@@ -583,6 +598,23 @@ def main() -> None:
     seen = Seen()
     horn_dedup = HornDedup(HERE / "horn_seen.json")
     first_scan = True
+    last_scan_at: datetime | None = None  # when the last scanned frame was captured
+
+    def was_already_there(ev_time: str) -> bool:
+        """On the first scan after connecting: was this message in the chat before?
+
+        At startup, everything on screen is old. After a reconnect (the game
+        recreates the chat window, e.g. when switching characters) only what is
+        older than our last scan is: a message stamped since then may have come
+        in during the switch (2026-11-30 00:06: such a 馬天 was never sent).
+        Messages already sent are filtered out by the dedup before this.
+        """
+        now = datetime.now()
+        if last_scan_at is None or now - last_scan_at > timedelta(hours=12):
+            return True  # startup, or so long ago that stamps can't be compared
+        # 1 minute of slack each side for the PC clock vs the game's stamps
+        return not stamp_in_range(ev_time, last_scan_at - timedelta(minutes=1),
+                                  now + timedelta(minutes=1))
 
     def notify(kind: str, ev: dict, msg: str, shot_fn, mention: bool = True) -> None:
         log(f"偵測到{kind}：{ev}")
@@ -648,12 +680,13 @@ def main() -> None:
                     time.sleep(args.interval)
                     continue
 
+                frame_at = datetime.now() - timedelta(seconds=time.monotonic() - stamp)
                 lines = ocr_lines(img)
                 for ev in find_sponsors(lines, img):
                     if not seen.check_and_add(ev["time"], ev["name"]):
                         continue
-                    if first_scan:
-                        log(f"[啟動前已存在，略過] {ev}")
+                    if first_scan and was_already_there(ev["time"]):
+                        log(f"[連接前已存在，略過] {ev}")
                         continue
                     notify("馬天", ev, format_message(ev),
                            lambda: crop_system_area(img, lines))
@@ -662,12 +695,13 @@ def main() -> None:
                     # each message once, identified by its stamp + text (not the sender)
                     if not horn_dedup.is_new(ev["time"], ev["text"]):
                         continue
-                    if first_scan:
-                        log(f"[啟動前已存在，略過] {ev}")
+                    if first_scan and was_already_there(ev["time"]):
+                        log(f"[連接前已存在，略過] {ev}")
                         continue
                     notify("喇叭關鍵字", ev, format_horn_message(ev),
                            lambda: crop_horn_area(img, lines), mention=False)
                 first_scan = False
+                last_scan_at = frame_at
                 time.sleep(args.interval)
             except Exception as e:
                 # Anything unexpected: record it, reconnect, keep watching.
