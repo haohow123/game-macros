@@ -181,6 +181,18 @@ try {
         Assert-Equal 1 $LASTEXITCODE
         Assert-Match 'ERROR 找不到 DISCORD_WEBHOOK_URL' (Get-Content -LiteralPath $log -Raw -Encoding UTF8)
     }
+    Test-Case 'send logs unexpected errors' {
+        $envFile = Join-Path $tmp 'locked.env'
+        [IO.File]::WriteAllText($envFile, 'DISCORD_WEBHOOK_URL=http://127.0.0.1:9/', $utf8NoBom)
+        $log = Join-Path $tmp 'unexpected.log'
+        $fs = [IO.File]::Open($envFile, 'Open', 'ReadWrite', 'None')
+        try {
+            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'send.ps1') -Test -EnvPath $envFile -LogPath $log | Out-Null
+            $code = $LASTEXITCODE
+        } finally { $fs.Dispose() }
+        Assert-Equal 1 $code
+        Assert-Match 'ERROR 未預期的錯誤' (Get-Content -LiteralPath $log -Raw -Encoding UTF8)
+    }
     Test-Case 'ps1 with non-ascii has BOM' {
         foreach ($f in Get-ChildItem -Path $root -Recurse -Filter *.ps1) {
             $bytes = [IO.File]::ReadAllBytes($f.FullName)

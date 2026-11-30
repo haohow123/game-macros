@@ -112,7 +112,7 @@ function Read-DotEnv {
     param([Parameter(Mandatory)][string]$Path)
     $result = @{}
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $result }
-    foreach ($line in (Get-Content -LiteralPath $Path -Encoding UTF8)) {
+    foreach ($line in (Get-Content -LiteralPath $Path -Encoding UTF8 -ErrorAction Stop)) {
         $t = $line.Trim()
         if ($t -eq '' -or $t.StartsWith('#')) { continue }
         $idx = $t.IndexOf('=')
