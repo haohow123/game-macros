@@ -103,6 +103,64 @@ try {
     Test-Case 'message format' {
         Assert-Equal '【楓之谷】每日任務' (Format-ReminderMessage -Group '楓之谷' -Name '每日任務')
     }
+    function NewR([string]$Json) { $Json | ConvertFrom-Json }
+    function Get-Xml($r, [string]$Send = 'C:\r\send.ps1') {
+        [xml](New-ReminderTaskXml -Reminder $r -SendScript $Send -UserId 'PC\me')
+    }
+
+    Test-Case 'task name' {
+        Assert-Equal '002 楓之谷 每日任務' (Get-ReminderTaskName -Index 2 -Reminder (NewR '{"group":"楓之谷","name":"每日任務"}'))
+    }
+    Test-Case 'schedule text' {
+        Assert-Equal '每天 22:00' (Format-ReminderSchedule -Reminder (NewR '{"every":"day","time":"22:00"}'))
+        Assert-Equal '每週三 22:00' (Format-ReminderSchedule -Reminder (NewR '{"every":"week","time":"22:00","weekday":"wed"}'))
+        Assert-Equal '每月 1 號 12:00' (Format-ReminderSchedule -Reminder (NewR '{"every":"month","time":"12:00","day":1}'))
+        Assert-Equal '每月最後一天 12:00' (Format-ReminderSchedule -Reminder (NewR '{"every":"month","time":"12:00","day":"last"}'))
+    }
+    Test-Case 'daily xml' {
+        $x = Get-Xml (NewR '{"group":"g","name":"n","every":"day","time":"22:00"}')
+        $ns = New-Object Xml.XmlNamespaceManager $x.NameTable
+        $ns.AddNamespace('t', $x.DocumentElement.NamespaceURI)
+        Assert-True ($null -ne $x.SelectSingleNode('//t:ScheduleByDay', $ns)) 'ScheduleByDay missing'
+        Assert-Equal '2000-01-01T22:00:00' $x.SelectSingleNode('//t:StartBoundary', $ns).InnerText
+        Assert-Equal 'false' $x.SelectSingleNode('//t:StartWhenAvailable', $ns).InnerText
+    }
+    Test-Case 'weekly xml' {
+        $x = Get-Xml (NewR '{"group":"g","name":"n","every":"week","time":"22:00","weekday":"wed"}')
+        $ns = New-Object Xml.XmlNamespaceManager $x.NameTable
+        $ns.AddNamespace('t', $x.DocumentElement.NamespaceURI)
+        $kids = @($x.SelectSingleNode('//t:DaysOfWeek', $ns).ChildNodes)
+        Assert-Equal 1 $kids.Count
+        Assert-Equal 'Wednesday' $kids[0].LocalName
+    }
+    Test-Case 'monthly xml' {
+        foreach ($case in @(@('31', '31'), @('"last"', 'Last'))) {
+            $x = Get-Xml (NewR ('{"group":"g","name":"n","every":"month","time":"12:00","day":' + $case[0] + '}'))
+            $ns = New-Object Xml.XmlNamespaceManager $x.NameTable
+            $ns.AddNamespace('t', $x.DocumentElement.NamespaceURI)
+            Assert-Equal $case[1] $x.SelectSingleNode('//t:DaysOfMonth/t:Day', $ns).InnerText
+            Assert-Equal 12 @($x.SelectSingleNode('//t:Months', $ns).ChildNodes).Count
+        }
+    }
+    Test-Case 'escaping and quoting' {
+        $x = Get-Xml (NewR '{"group":"g","name":"A&B <x>","every":"day","time":"22:00"}') 'C:\my repo\reminders\send.ps1'
+        $ns = New-Object Xml.XmlNamespaceManager $x.NameTable
+        $ns.AddNamespace('t', $x.DocumentElement.NamespaceURI)
+        $a = $x.SelectSingleNode('//t:Arguments', $ns).InnerText
+        Assert-True ($a.Contains('-File "C:\my repo\reminders\send.ps1"')) "File arg: $a"
+        Assert-True ($a.Contains('-Name "A&B <x>"')) "Name arg: $a"
+    }
+    Test-Case 'env and log passthrough' {
+        $r = NewR '{"group":"g","name":"n","every":"day","time":"22:00"}'
+        $x = Get-Xml $r
+        $ns = New-Object Xml.XmlNamespaceManager $x.NameTable
+        $ns.AddNamespace('t', $x.DocumentElement.NamespaceURI)
+        Assert-True (-not $x.SelectSingleNode('//t:Arguments', $ns).InnerText.Contains('-EnvPath')) 'unexpected EnvPath'
+        $x2 = [xml](New-ReminderTaskXml -Reminder $r -SendScript 'C:\r\send.ps1' -UserId 'PC\me' -EnvPath 'C:\t mp\.env' -LogPath 'C:\t mp\r.log')
+        $a = $x2.SelectSingleNode('//t:Arguments', $ns).InnerText
+        Assert-True ($a.Contains('-EnvPath "C:\t mp\.env"')) "EnvPath: $a"
+        Assert-True ($a.Contains('-LogPath "C:\t mp\r.log"')) "LogPath: $a"
+    }
     Test-Case 'ps1 with non-ascii has BOM' {
         foreach ($f in Get-ChildItem -Path $root -Recurse -Filter *.ps1) {
             $bytes = [IO.File]::ReadAllBytes($f.FullName)

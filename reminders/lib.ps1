@@ -131,3 +131,88 @@ function Format-ReminderMessage {
     param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Name)
     return "【$Group】$Name"
 }
+
+function Get-ReminderTaskName {
+    param([Parameter(Mandatory)][int]$Index, [Parameter(Mandatory)]$Reminder)
+    return ('{0:000} {1} {2}' -f $Index, $Reminder.group, $Reminder.name)
+}
+
+function Format-ReminderSchedule {
+    param([Parameter(Mandatory)]$Reminder)
+    switch ($Reminder.every) {
+        'day' { return "每天 $($Reminder.time)" }
+        'week' {
+            $zh = @{ mon = '一'; tue = '二'; wed = '三'; thu = '四'; fri = '五'; sat = '六'; sun = '日' }
+            return "每週$($zh[$Reminder.weekday]) $($Reminder.time)"
+        }
+        'month' {
+            if ($Reminder.day -eq 'last') { return "每月最後一天 $($Reminder.time)" }
+            return "每月 $($Reminder.day) 號 $($Reminder.time)"
+        }
+    }
+}
+
+function New-ReminderTaskXml {
+    param(
+        [Parameter(Mandatory)]$Reminder,
+        [Parameter(Mandatory)][string]$SendScript,
+        [Parameter(Mandatory)][string]$UserId,
+        [string]$EnvPath = '',
+        [string]$LogPath = ''
+    )
+    $start = "2000-01-01T$($Reminder.time):00"
+    switch ($Reminder.every) {
+        'day' {
+            $schedule = '<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>'
+        }
+        'week' {
+            $en = @{ mon = 'Monday'; tue = 'Tuesday'; wed = 'Wednesday'; thu = 'Thursday'; fri = 'Friday'; sat = 'Saturday'; sun = 'Sunday' }
+            $schedule = "<ScheduleByWeek><WeeksInterval>1</WeeksInterval><DaysOfWeek><$($en[$Reminder.weekday]) /></DaysOfWeek></ScheduleByWeek>"
+        }
+        'month' {
+            $day = if ($Reminder.day -eq 'last') { 'Last' } else { [string]$Reminder.day }
+            $months = (('January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December') | ForEach-Object { "<$_ />" }) -join ''
+            $schedule = "<ScheduleByMonth><DaysOfMonth><Day>$day</Day></DaysOfMonth><Months>$months</Months></ScheduleByMonth>"
+        }
+    }
+
+    $cmdArgs = "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$SendScript`" -Group `"$($Reminder.group)`" -Name `"$($Reminder.name)`""
+    if ($EnvPath) { $cmdArgs += " -EnvPath `"$EnvPath`"" }
+    if ($LogPath) { $cmdArgs += " -LogPath `"$LogPath`"" }
+    $argsXml = [Security.SecurityElement]::Escape($cmdArgs)
+    $userXml = [Security.SecurityElement]::Escape($UserId)
+
+    return @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>$start</StartBoundary>
+      <Enabled>true</Enabled>
+      $schedule
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>$userXml</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>false</StartWhenAvailable>
+    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>conhost.exe</Command>
+      <Arguments>$argsXml</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+"@
+}
