@@ -197,6 +197,27 @@ HORN_HEADER = "喇叭"
 TAB_BAR_WORDS = ("全體", "隊伍", "聯盟")  # the tab row under the megaphone area
 # OCR often prepends a stray char to the stamp ("t23:13〕", "100:10〕").
 TIME_PREFIX_RE = re.compile(r"^.{0,3}?(\d{1,2})[:：](\d{2})")
+# Letters OCR reads in place of digits inside a stamp ("〔l8:01〕" -> 18:01).
+STAMP_DIGIT_FIX = str.maketrans("lI|Oo", "11100")
+# A megaphone stamp whose hour was lost, e.g. ':01〕愛吃…' (2026-11-29 18:01).
+HOURLESS_STAMP_RE = re.compile(r"^.{0,2}?[:：](\d{2})\s*[〕\]）)]")
+
+
+def parse_stamp(text: str, prev_time: str | None = None) -> str | None:
+    """'HH:MM' of a megaphone row that starts a message, else None.
+
+    A stamp that lost its hour takes the hour of the message above it
+    (`prev_time`), so the row isn't glued onto that message as a continuation.
+    """
+    m = TIME_PREFIX_RE.match(text[:6].translate(STAMP_DIGIT_FIX) + text[6:])
+    if m:
+        return f"{m[1]}:{m[2]}"
+    m = HOURLESS_STAMP_RE.match(text)
+    if m and prev_time:
+        ph, pm = (int(x) for x in prev_time.split(":"))
+        hour = ph if int(m[1]) >= pm else (ph + 1) % 24
+        return f"{hour:02d}:{m[1]}"
+    return None
 # Keyword -> regex tolerant of OCR misreads. On the purple megaphone background
 # 資 is read as 窅 or dropped entirely ("馬天集一70E").
 KEYWORD_PATTERNS = {
@@ -241,23 +262,21 @@ def horn_messages(img: Image.Image, lines: list[tuple[str, int]]) -> list[dict]:
     for text, y in lines:
         if not top + 10 < y < bottom:
             continue
-        m = TIME_PREFIX_RE.match(text)
-        if m:
-            msgs.append({"time": f"{m[1]}:{m[2]}", "text": text, "y": y})
+        stamp = parse_stamp(text, msgs[-1]["time"] if msgs else None)
+        if stamp:
+            msgs.append({"time": stamp, "text": text, "y": y})
         elif msgs:
             msgs[-1]["text"] += text  # wrapped continuation line
         # rows before the first timestamp belong to a message scrolled off the top
     return msgs
 
 
-HORN_COOLDOWN_SEC = 5 * 60
-
-
 def sender_name(text: str) -> str:
     """Best-effort sender ID from '[HH:MM] <medal> NAME CH.xx : message'.
 
     OCR mangles this a lot (e.g. 'waLAIWEiii', 'waLAIWEiii28', ';iii1' for the
-    same player), so the result is only used for fuzzy comparison.
+    same player, or '' when the colon is missed), so it is only logged for
+    reference and never used to decide whether a message was already sent.
     """
     body = TIME_PREFIX_RE.sub("", text, count=1)
     body = re.sub(r"<[^<>]*>", "", body)                  # <medal>
@@ -270,93 +289,84 @@ def sender_name(text: str) -> str:
     return re.sub(r"^[\W_]+|[\W_\d]+$", "", head)[:20]
 
 
-def same_sender(a: str, b: str) -> bool:
-    if not a or not b:
-        return False
+def horn_body(text: str) -> str:
+    """Message text without the [HH:MM] stamp and punctuation, for comparison."""
+    return re.sub(r"[\W_]", "", TIME_PREFIX_RE.sub("", text, count=1))
+
+
+def coverage(a: str, b: str) -> float:
+    """Share of the shorter text that also appears (in order) in the longer one.
+
+    Unlike a plain similarity ratio this stays high when one read has the next
+    message glued on (OCR missed that message's stamp): 0.649 -> 1.0 for the
+    18:01 case in tests/test_horn_dedup.py.
+    """
     short, long_ = sorted((a, b), key=len)
-    return (len(short) >= 3 and short in long_) or \
-        difflib.SequenceMatcher(None, a, b).ratio() >= 0.6
+    if not short:
+        return 0.0
+    sm = difflib.SequenceMatcher(None, short, long_, autojunk=False)
+    return sum(blk.size for blk in sm.get_matching_blocks()) / len(short)
 
 
-class HornTracker:
-    """Decide which fundraising megaphones to announce.
+class HornDedup:
+    """Announce each megaphone message exactly once.
 
-    - The same message (same [HH:MM] stamp from the same sender) is announced
-      only once, even if it is still on screen after the cooldown.
-    - A sender is announced at most once per `cooldown` seconds...
-    - ...unless their amount changes (e.g. -200E -> -170E). A new amount must be
-      read the same in 2 scans before it counts, to absorb OCR misreads.
-    State is saved to disk so restarts don't reset it.
+    A message is identified by its [HH:MM] stamp plus its text, never by the
+    OCR'd sender name, which is too unstable ('', a real name, or garbage for
+    the same message). Two reads are the same message when the stamps match
+    and `coverage()` of their texts >= SAME_COVER (real reads of one message:
+    0.95-1.0; two people in the same minute: 0.17).
+
+    Stamps must match exactly. Tolerating a one-digit stamp difference was
+    tried and dropped: real reposts like waLAIWEiii's 23:42/23:43 and
+    23:44/23:54 are near-identical text one digit apart and were swallowed,
+    while no real one-digit stamp misread has been seen. A duplicate post is
+    better than a missed one.
+
+    Every new message is announced; there is no per-sender cooldown.
+    State is saved to disk so restarts don't re-announce what is on screen.
     """
 
-    KEEP = 60 * 60  # forget senders not seen for an hour
+    SAME_COVER = 0.8
+    KEEP = 60 * 60   # forget a message once it hasn't been seen for an hour
+    SAVE_EVERY = 60  # how often to persist 'seen' refreshes of messages on screen
 
-    def __init__(self, cooldown: float, path: Path | None = None):
-        self.cooldown = cooldown
+    def __init__(self, path: Path | None = None):
         self.path = path
-        # each: {"sender", "snippet", "alert": epoch, "seen": epoch, "amount",
-        #        "pending": [amt, n], "times": [announced "HH:MM" stamps]}
-        self.items: list[dict] = []
+        self.items: list[dict] = []  # each: {"time": "HH:MM", "body": str, "seen": epoch}
+        self._saved_at = 0.0
         if path and path.exists():
             try:
-                self.items = json.loads(path.read_text(encoding="utf-8"))
-                if not all(isinstance(i, dict) for i in self.items):
-                    self.items = []
+                data = json.loads(path.read_text(encoding="utf-8"))
+                self.items = [i for i in data if isinstance(i, dict)
+                              and isinstance(i.get("time"), str)
+                              and isinstance(i.get("body"), str)
+                              and isinstance(i.get("seen"), (int, float))]
             except Exception:
                 self.items = []
 
-    def _save(self) -> None:
+    def _save(self, now: float) -> None:
+        self._saved_at = now
         if self.path:
             self.path.write_text(json.dumps(self.items, ensure_ascii=False), encoding="utf-8")
 
-    def _find(self, sender: str, snippet: str) -> dict | None:
-        for it in self.items:
-            if sender and same_sender(it["sender"], sender):
-                return it
-            # unknown sender: fall back to comparing the text itself
-            if not sender and difflib.SequenceMatcher(None, it["snippet"], snippet).ratio() >= 0.5:
-                return it
-        return None
+    def _same(self, it: dict, msg_time: str, body: str) -> bool:
+        return it["time"] == msg_time and coverage(it["body"], body) >= self.SAME_COVER
 
-    def check(self, sender: str, snippet: str, amount: int | None,
-              msg_time: str = "") -> str | None:
-        """Return 'new', 'change:<old>' or None (don't announce)."""
+    def is_new(self, msg_time: str, text: str) -> bool:
+        """True (and remember it) the first time a message is seen."""
         now = time.time()
         self.items = [i for i in self.items if now - i["seen"] < self.KEEP]
-        it = self._find(sender, snippet)
-        if it is not None and msg_time and msg_time in it.get("times", []):
-            it["seen"] = now  # same message still on screen: already announced
-            return None
-        if it is None or now - it["alert"] >= self.cooldown:
-            if it is None:
-                it = {"sender": sender, "snippet": snippet, "amount": None, "pending": None}
-                self.items.append(it)
-            it.update(alert=now, seen=now, amount=amount, pending=None, snippet=snippet)
-            self._remember_time(it, msg_time)
-            self._save()
-            return "new"
-        it["seen"] = now
-        if amount is None:
-            return None
-        if it["amount"] is None:
-            it["amount"] = amount
-        elif amount != it["amount"]:
-            p = it.get("pending")
-            it["pending"] = [amount, p[1] + 1] if p and p[0] == amount else [amount, 1]
-            if it["pending"][1] >= 2:
-                old = it["amount"]
-                it.update(alert=now, amount=amount, pending=None, snippet=snippet)
-                self._remember_time(it, msg_time)
-                self._save()
-                return f"change:{old}"
-        else:
-            it["pending"] = None
-        return None
-
-    @staticmethod
-    def _remember_time(it: dict, msg_time: str) -> None:
-        if msg_time:
-            it["times"] = (it.get("times", []) + [msg_time])[-20:]
+        body = horn_body(text)
+        for it in self.items:
+            if self._same(it, msg_time, body):
+                it["seen"] = now  # still on screen: keep remembering it
+                if now - self._saved_at >= self.SAVE_EVERY:
+                    self._save(now)
+                return False
+        self.items.append({"time": msg_time, "body": body, "seen": now})
+        self._save(now)
+        return True
 
 
 def find_horn_keywords(msgs: list[dict], keywords: list[str],
@@ -459,13 +469,9 @@ def format_message(ev: dict) -> str:
     return f"🎪 **{ev['time']}** 馬天\n贊助者 {ev['name']}"
 
 
-def format_horn_message(ev: dict, change_from: int | None = None) -> str:
-    who = f" {ev['sender']}" if ev.get("sender") else ""
-    if change_from is not None and ev.get("amount") is not None:
-        head = f"💰 **{ev['time']}**{who} {ev['keyword']}更新：-{change_from}E → **-{ev['amount']}E**"
-    else:
-        amt = f"（-{ev['amount']}E）" if ev.get("amount") is not None else ""
-        head = f"💰 **{ev['time']}** 有人在喇叭{ev['keyword']}{amt}"
+def format_horn_message(ev: dict) -> str:
+    amt = f"（-{ev['amount']}E）" if ev.get("amount") is not None else ""
+    head = f"💰 **{ev['time']}** 有人在喇叭{ev['keyword']}{amt}"
     return f"{head}\n> …{ev['snippet']}…"
 
 
@@ -552,7 +558,7 @@ def main() -> None:
         return
 
     seen = Seen()
-    horn_tracker = HornTracker(HORN_COOLDOWN_SEC, HERE / "cooldown.json")
+    horn_dedup = HornDedup(HERE / "horn_seen.json")
     first_scan = True
 
     def notify(kind: str, ev: dict, msg: str, shot_fn, mention: bool = True) -> None:
@@ -621,17 +627,13 @@ def main() -> None:
                        lambda: crop_system_area(img, lines))
 
             for ev in find_horn_keywords(horn_messages(img, lines), horn_keywords, img):
-                # once per sender per 5 min, plus whenever their amount changes
-                result = horn_tracker.check(ev["sender"], ev["snippet"], ev["amount"],
-                                          ev["time"])
-                if result is None:
+                # each message once, identified by its stamp + text (not the sender)
+                if not horn_dedup.is_new(ev["time"], ev["text"]):
                     continue
                 if first_scan:
                     log(f"[啟動前已存在，略過] {ev}")
                     continue
-                change_from = int(result.split(":")[1]) if result.startswith("change:") else None
-                notify("喇叭關鍵字" if change_from is None else "集資金額變化", ev,
-                       format_horn_message(ev, change_from),
+                notify("喇叭關鍵字", ev, format_horn_message(ev),
                        lambda: crop_horn_area(img, lines), mention=False)
             first_scan = False
             time.sleep(args.interval)

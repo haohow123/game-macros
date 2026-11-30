@@ -31,7 +31,7 @@ main 有分支保護，不能直接 push，所有修改都要經過使用者審�
     Start-Process (Join-Path ([Environment]::GetFolderPath('Startup')) 'maple-watcher.lnk')
     ```
     重啟後查看 `maple-watcher/chat.log` 最後幾行，確認有出現「已連接楓之谷視窗」。
-- `.env`（Webhook 網址、身分組 ID）、`chat.log`、`cooldown.json` 只存在本機，不進 git。
+- `.env`（Webhook 網址、身分組 ID）、`chat.log`、`horn_seen.json`（已發過的喇叭）只存在本機，不進 git。
 - 遊戲擋掉了 PrintWindow 截圖，只能用 Windows Graphics Capture（`windows-capture` 套件）。
 - 遊戲會重建聊天室視窗，hwnd 會改變，程式每 10 秒會重新尋找。
 - Windows OCR 很不穩定：「資」常被讀成「窅」或整個漏掉，英數 ID 容易讀錯（所以會把那一行用多種方式重讀，再多數決）。調整辨識規則時，要用實際截圖驗證，不要憑猜測。
