@@ -23,9 +23,10 @@ main 有分支保護，不能直接 push，所有修改都要經過使用者審�
 新楓之谷聊天室 OCR 監控，偵測到馬天和喇叭集資時發到 Discord。
 
 - **背景程式直接執行工作目錄裡的 `watcher.py`**。它由開機啟動的捷徑以 `pythonw` 執行，沒有視窗。
-  - 切換分支會改變磁碟上的程式碼，所以平常要讓本機停在 main。
-  - 在分支上測試請用 `--dry-run`，不要重啟背景程式。
-  - PR 合併、切回 main 並 pull 之後，才重啟背景程式：
+  - 分支保護只限制 GitHub 上的 main。本機的背景程式可以直接用修正分支的程式碼重啟，不用等 PR 合併。
+  - 切換分支會改變磁碟上的程式碼，背景程式下次重啟時會跑當時所在分支的版本。用分支重啟時，要跟使用者說明本機停在哪個分支。
+  - 同時有好幾個修正 PR 還沒合併時，可以開一個不 push 的本機整合分支（例如 `local/run-all`），把它們合併進來再重啟。PR 都合併後，切回 main 並 pull，確認 `git diff local/run-all main` 沒有差異，再刪掉整合分支。
+  - 重啟背景程式：
     ```powershell
     Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*watcher.py*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
     Start-Process (Join-Path ([Environment]::GetFolderPath('Startup')) 'maple-watcher.lnk')
