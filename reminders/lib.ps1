@@ -31,7 +31,7 @@ function Test-ReminderConfig {
 
     $allowed = 'group', 'name', 'every', 'time', 'weekday', 'day'
     $weekdays = 'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'
-    $forbidden = '[\/:*?"<>|]'
+    $forbidden = '[\\/:*?"<>|]'
     $seen = @{}
 
     for ($i = 0; $i -lt $items.Count; $i++) {

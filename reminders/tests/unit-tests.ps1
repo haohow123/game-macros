@@ -60,6 +60,16 @@ try {
         Assert-Match '第 1 項：name' (Get-Errors '{"reminders":[{"group":"g","name":"a/b","every":"day","time":"22:00"}]}')
         Assert-Match '第 1 項：name' (Get-Errors '{"reminders":[{"group":"g","name":"a\"b","every":"day","time":"22:00"}]}')
     }
+    Test-Case 'forbidden char each' {
+        foreach ($c in '\', '/', ':', '*', '?', '"', '<', '>', '|') {
+            foreach ($field in 'group', 'name') {
+                $o = [ordered]@{ group = 'g'; name = 'n'; every = 'day'; time = '22:00' }
+                $o[$field] = "a${c}b"
+                $json = (@{ reminders = @($o) } | ConvertTo-Json -Depth 5)
+                Assert-Match "第 1 項：$field" (Get-Errors $json)
+            }
+        }
+    }
     Test-Case 'error points to the right item' {
         $errs = Get-Errors ('{"reminders":[' + (Item '') + ',{"group":"g","name":"m","every":"day","time":"22:00"},{"group":"g","name":"x","every":"day","time":"99:99"}]}')
         Assert-True ($errs.Count -gt 0) 'expected errors'
