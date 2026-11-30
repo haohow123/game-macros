@@ -4,3 +4,6 @@ __pycache__/
 venv/
 .vscode/
 .idea/
+
+# superpowers design docs and plans stay local; summaries go in the PR description
+docs/superpowers/
