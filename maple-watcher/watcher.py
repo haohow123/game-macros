@@ -463,11 +463,17 @@ class Seen:
         self.items: list[tuple[float, str, str]] = []
 
     def check_and_add(self, t: str, key: str, min_ratio: float = 0.4) -> bool:
-        """True if (time, key) is new; key is compared fuzzily to absorb OCR noise."""
+        """True if (time, key) is new; key is compared fuzzily to absorb OCR noise.
+
+        An item is forgotten `ttl` after it was last seen, not first seen: on a
+        quiet server the 馬天 line can stay on screen for over 15 minutes and
+        was re-posted every 15 minutes (2026-11-30 13:33 and 16:30).
+        """
         now = time.monotonic()
         self.items = [i for i in self.items if now - i[0] < self.ttl]
-        for _, seen_t, seen_key in self.items:
+        for i, (_, seen_t, seen_key) in enumerate(self.items):
             if seen_t == t and difflib.SequenceMatcher(None, seen_key, key).ratio() >= min_ratio:
+                self.items[i] = (now, seen_t, seen_key)  # still on screen: keep remembering
                 return False
         self.items.append((now, t, key))
         return True
