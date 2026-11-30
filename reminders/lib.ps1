@@ -216,3 +216,15 @@ function New-ReminderTaskXml {
 </Task>
 "@
 }
+
+function New-DiscordPayload {
+    param([Parameter(Mandatory)][string]$Content)
+    $json = @{ content = $Content } | ConvertTo-Json -Compress
+    return ,(New-Object System.Text.UTF8Encoding $false).GetBytes($json)
+}
+
+function Write-ReminderLog {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Message)
+    $line = '{0} {1}{2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message, [Environment]::NewLine
+    [IO.File]::AppendAllText($Path, $line, (New-Object System.Text.UTF8Encoding $false))
+}

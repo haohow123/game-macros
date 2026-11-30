@@ -161,6 +161,26 @@ try {
         Assert-True ($a.Contains('-EnvPath "C:\t mp\.env"')) "EnvPath: $a"
         Assert-True ($a.Contains('-LogPath "C:\t mp\r.log"')) "LogPath: $a"
     }
+    Test-Case 'payload is utf8' {
+        $bytes = New-DiscordPayload -Content '【楓之谷】每日任務'
+        Assert-True ($bytes -is [byte[]]) 'expected byte[]'
+        Assert-True (-not ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)) 'payload has BOM'
+        $obj = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
+        Assert-Equal '【楓之谷】每日任務' $obj.content
+    }
+    Test-Case 'log line' {
+        $p = Join-Path $tmp 'log-test.log'
+        Write-ReminderLog -Path $p -Message '測試'
+        $lines = @(Get-Content -LiteralPath $p -Encoding UTF8)
+        Assert-Equal 1 $lines.Count
+        Assert-Match '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d 測試$' $lines[0]
+    }
+    Test-Case 'send without webhook' {
+        $log = Join-Path $tmp 'send.log'
+        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'send.ps1') -Test -EnvPath (Join-Path $tmp 'no.env') -LogPath $log | Out-Null
+        Assert-Equal 1 $LASTEXITCODE
+        Assert-Match 'ERROR 找不到 DISCORD_WEBHOOK_URL' (Get-Content -LiteralPath $log -Raw -Encoding UTF8)
+    }
     Test-Case 'ps1 with non-ascii has BOM' {
         foreach ($f in Get-ChildItem -Path $root -Recurse -Filter *.ps1) {
             $bytes = [IO.File]::ReadAllBytes($f.FullName)
