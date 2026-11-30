@@ -1,10 +1,11 @@
 # game-macros
 
-Windows 上的遊戲小工具集合。每個工具一個子資料夾，各自有 README（Python 工具另有 `requirements.txt`）：
+Windows 上的遊戲小工具集合。每個工具一個子資料夾，各自有 README 和 `requirements.txt`：
 
 - `macros/`：可設定的鍵盤／滑鼠巨集（連點、走位、巡邏）。
 - `maple-watcher/`：新楓之谷聊天室 OCR 監控，偵測到馬天和喇叭集資時發到 Discord。
-- `reminders/`：用工作排程器定時發提醒到 Discord（PowerShell）。
+
+定時提醒工具原本在 `reminders/`，已搬到獨立的 repo [windows-discord-reminders](https://github.com/haohow123/windows-discord-reminders)。
 
 修改某個工具前，先讀它的 README，那裡有用法、設定和已知限制。本檔只記錄 README 沒寫、但在 repo 裡工作需要遵守的規則。整個 repo 只有這一份 CLAUDE.md，工具特有的注意事項寫在最下面的對應段落。
 
@@ -51,7 +52,3 @@ main 有分支保護，所有修改都透過 PR，由使用者審核並合併。
   Start-Process (Join-Path ([Environment]::GetFolderPath('Startup')) 'maple-watcher.lnk')
   ```
   重啟後查看 `maple-watcher/chat.log` 最後幾行，確認有出現「已連接楓之谷視窗」。
-
-## reminders/
-- 單元測試：`powershell -NoProfile -ExecutionPolicy Bypass -File reminders\tests\unit-tests.ps1`
-- 整合測試：`powershell -NoProfile -ExecutionPolicy Bypass -File reminders\tests\integration-tests.ps1`。會在工作排程器建立再刪除 `\game-macros-reminders-test\`。
