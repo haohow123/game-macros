@@ -1,0 +1,8 @@
+{
+  "reminders": [
+    { "group": "楓之谷", "name": "每日任務", "every": "day", "time": "22:00" },
+    { "group": "楓之谷", "name": "每週 Boss", "every": "week", "weekday": "wed", "time": "22:00" },
+    { "group": "楓之谷", "name": "月初領獎勵", "every": "month", "day": 1, "time": "12:00" },
+    { "group": "楓之谷", "name": "月底結算", "every": "month", "day": "last", "time": "12:00" }
+  ]
+}
