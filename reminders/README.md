@@ -31,7 +31,7 @@ Windows 10/11。不用裝任何東西，只用內建的 Windows PowerShell，不
 | `weekday` | `every=week` 時必填 | `mon` `tue` `wed` `thu` `fri` `sat` `sun` 其中之一。只接受單一值，要多天就寫多筆 |
 | `day` | `every=month` 時必填 | 1 到 31 的整數，或 `"last"`（每月最後一天） |
 
-- `group` 和 `name` 不可包含 `\ / : * ? " < > |`（它們會變成排程名稱）。
+- `group` 和 `name` 不可包含 `\ / : * ? " < > |`（它們會變成排程名稱），不可包含控制字元（換行、tab 等），也不可以 `-` 開頭（會被當成命令列參數）。
 - 出現上表以外的欄位會視為錯誤（用來抓 `weekdays` 這類拼錯）。
 - `day` 填 29、30、31 時，沒有那一天的月份會直接跳過（工作排程器的原生行為）。要每月月底提醒請用 `"last"`。
 
@@ -50,6 +50,8 @@ Windows 10/11。不用裝任何東西，只用內建的 Windows PowerShell，不
 
 ## 使用
 
+以下指令都要在 `reminders/` 資料夾裡執行（先 `cd reminders`）：
+
 ```
 powershell -ExecutionPolicy Bypass -File install.ps1            # 依 reminders.json 建立排程
 powershell -ExecutionPolicy Bypass -File install.ps1 -DryRun    # 只列出會建立的排程，不更動任何東西、不讀 .env
@@ -66,10 +68,10 @@ powershell -ExecutionPolicy Bypass -File uninstall.ps1          # 刪除所有�
 
 - **改了 `reminders.json` 要重跑 `install.ps1`**，排程不會自動更新。
 - **把 repo 資料夾搬到別處要重跑 `install.ps1`**，排程裡記的是 `send.ps1` 的路徑。
-- **要登入 Windows 才會發**。沒登入、關機時不會發，**錯過的提醒不補發**。
+- **要登入 Windows 才會發**。沒登入、關機或睡眠時不會發，**錯過的提醒不補發**。
 - 發送失敗會重試，最多 3 次，間隔 10 秒。
-- 紀錄寫在 `reminders.log`（與腳本同一個資料夾，不進 git），每行是 `OK …` 或 `ERROR …`。
-- 工作排程器裡的「上次執行結果」永遠是 0，即使 Discord 發送失敗也一樣（排程透過 `conhost --headless` 隱藏視窗執行，不會傳回 exit code）。要確認有沒有發出去，請看 `reminders.log`。
+- 紀錄寫在 `reminders.log`（與腳本同一個資料夾，不進 git），每行開頭是時間，接著是 `<時間> OK …` 或 `<時間> ERROR …`。
+- 工作排程器裡的「上次執行結果」通常是 0，即使 Discord 發送失敗也一樣（排程透過 `conhost --headless` 隱藏視窗執行，不會傳回 exit code）。要確認有沒有發出去，請看 `reminders.log`。
 
 ## 測試
 

@@ -32,12 +32,13 @@ try {
         exit 1
     }
 
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     $body = New-DiscordPayload -Content $message
     $maxAttempts = 3
     $sent = $false
     for ($attempt = 1; $attempt -le $maxAttempts -and -not $sent; $attempt++) {
         try {
-            Invoke-RestMethod -Uri $url -Method Post -ContentType 'application/json; charset=utf-8' -Body $body -UseBasicParsing | Out-Null
+            Invoke-RestMethod -Uri $url -Method Post -ContentType 'application/json; charset=utf-8' -Body $body -UseBasicParsing -TimeoutSec 30 | Out-Null
             $sent = $true
         } catch {
             # 錯誤訊息可能含網址，先遮掉再寫 log

@@ -16,7 +16,7 @@ function Test-Case {
 
 function Assert-Equal {
     param($Expected, $Actual)
-    if ($Expected -ne $Actual) { throw "expected <$Expected> but got <$Actual>" }
+    if ($Expected -cne $Actual) { throw "expected <$Expected> but got <$Actual>" }
 }
 
 function Assert-True {

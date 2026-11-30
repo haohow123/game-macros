@@ -70,6 +70,32 @@ try {
             }
         }
     }
+    Test-Case 'control chars in group and name rejected' {
+        foreach ($esc in '\n', '\t', '\r', '\u0001') {
+            foreach ($field in 'group', 'name') {
+                $o = @{ group = 'g'; name = 'n' }
+                $o[$field] = "a${esc}b"
+                $json = '{"reminders":[{"group":"' + $o.group + '","name":"' + $o.name + '","every":"day","time":"22:00"}]}'
+                Assert-Match "第 1 項：$field" (Get-Errors $json)
+            }
+        }
+    }
+    Test-Case 'time with trailing newline rejected' {
+        Assert-Match '第 1 項：time' (Get-Errors '{"reminders":[{"group":"g","name":"n","every":"day","time":"22:00\n"}]}')
+    }
+    Test-Case 'group and name cannot start with dash' {
+        foreach ($field in 'group', 'name') {
+            $o = [ordered]@{ group = 'g'; name = 'n'; every = 'day'; time = '22:00' }
+            $o[$field] = '-Test'
+            Assert-Match "第 1 項：$field" (Get-Errors (@{ reminders = @($o) } | ConvertTo-Json -Depth 5))
+        }
+        Assert-Equal 0 (Get-Errors '{"reminders":[{"group":"g","name":"a-b","every":"day","time":"22:00"}]}').Count
+    }
+    Test-Case 'assert-equal is case sensitive' {
+        $threw = $false
+        try { Assert-Equal 'abc' 'ABC' } catch { $threw = $true }
+        Assert-True $threw 'Assert-Equal accepted different case'
+    }
     Test-Case 'error points to the right item' {
         $errs = Get-Errors ('{"reminders":[' + (Item '') + ',{"group":"g","name":"m","every":"day","time":"22:00"},{"group":"g","name":"x","every":"day","time":"99:99"}]}')
         Assert-True ($errs.Count -gt 0) 'expected errors'

@@ -79,6 +79,16 @@ try {
         Assert-Equal 1 @(Get-TestTasks).Count
     }
 
+    Test-Case 'empty list clears tasks and says so' {
+        Clear-TestFolder
+        Assert-Equal 0 (Invoke-Install).Code
+        $empty = New-Json 'empty.json' '{"reminders":[]}'
+        $r = Invoke-Install -Config $empty
+        Assert-Equal 0 $r.Code
+        Assert-Match '沒有提醒，已清空排程' $r.Output
+        Assert-Equal 0 @(Get-TestTasks).Count
+    }
+
     Test-Case 'invalid json keeps existing tasks' {
         Clear-TestFolder
         Assert-Equal 0 (Invoke-Install).Code
@@ -125,6 +135,9 @@ try {
         $one = New-Json 'run.json' '{"reminders":[{"group":"測試","name":"連線 失敗","every":"day","time":"09:30"}]}'
         Assert-Equal 0 (Invoke-Install -Config $one).Code
         $task = @(Get-TestTasks)[0]
+        $taskArgs = $task.Actions[0].Arguments
+        Assert-True ($taskArgs.Contains("-EnvPath `"$envFile`"")) "task args lack temp EnvPath: $taskArgs"
+        Assert-True ($taskArgs.Contains("-LogPath `"$logFile`"")) "task args lack temp LogPath: $taskArgs"
         Start-ScheduledTask -TaskPath $testFolder -TaskName $task.TaskName
         $started = Get-Date
         $deadline = $started.AddSeconds(60)

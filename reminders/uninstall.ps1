@@ -16,7 +16,7 @@ try {
     $root = $svc.GetFolder('\')
     try {
         $folder = $root.GetFolder($name)
-    } catch {
+    } catch [System.IO.FileNotFoundException] {
         Write-Host '沒有已安裝的提醒'
         exit 0
     }

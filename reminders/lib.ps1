@@ -54,6 +54,10 @@ function Test-ReminderConfig {
                 $errors.Add("第 $n 項：$f 必須是非空字串")
             } elseif ($item.$f -match $forbidden) {
                 $errors.Add("第 $n 項：$f 不可包含 \ / : * ? `" < > |")
+            } elseif ($item.$f -match '[\x00-\x1F]') {
+                $errors.Add("第 $n 項：$f 不可包含控制字元（換行、tab 等）")
+            } elseif ($item.$f.StartsWith('-')) {
+                $errors.Add("第 $n 項：$f 不可以 - 開頭")
             }
         }
 
@@ -68,7 +72,7 @@ function Test-ReminderConfig {
 
         if ($props -notcontains 'time') {
             $errors.Add("第 $n 項：time 必填")
-        } elseif ($item.time -isnot [string] -or $item.time -cnotmatch '^([01]\d|2[0-3]):[0-5]\d$') {
+        } elseif ($item.time -isnot [string] -or $item.time -cnotmatch '^([01]\d|2[0-3]):[0-5]\d\z') {
             $errors.Add("第 $n 項：time 格式必須是 HH:mm（24 小時制）")
         }
 
